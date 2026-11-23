@@ -231,3 +231,40 @@ test("keyboard-selected category and expanding chips retain focus; filtered coun
     } finally { await page.close(); }
   }
 });
+
+test("blocked or ignored browser storage writes do not erase progress or claim saved changes", async () => {
+  for (const mode of ["throws", "ignores"]) {
+    const page = await browser.newPage();
+    try {
+      await page.addInitScript(({ mode }) => {
+        const key = "voltdown_status_v1";
+        localStorage.setItem(key, JSON.stringify({ "1:0": "done", "2:0": "blocked" }));
+        const original = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(k, v) {
+          if (k === key) {
+            if (mode === "throws") throw new DOMException("Quota exceeded", "QuotaExceededError");
+            return; // Simulate browsers that silently ignore writes.
+          }
+          return original.call(this, k, v);
+        };
+      }, { mode });
+      await page.goto(base + "/?solution=1");
+      const beforeStatus = await page.locator('.status-btn[data-sub="0"]').textContent();
+      await page.locator('.status-btn[data-sub="0"]').click();
+      assert.equal(await page.locator('.status-btn[data-sub="0"]').textContent(), beforeStatus,
+        mode + ": status must stay unchanged after storage failure");
+      assert.equal(await page.locator("#storageWarning").isVisible(), true);
+      assert.match(await page.locator("#storageWarning").textContent(), /previous saved progress was kept/i);
+      assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("voltdown_status_v1"))),
+        { "1:0": "done", "2:0": "blocked" });
+      page.once("dialog", dialog => dialog.accept());
+      await page.locator("#detailClose").click();
+      await page.locator("#reset").click();
+      assert.equal(await page.locator("#storageWarning").isVisible(), true,
+        mode + ": failed reset must show an accessible warning");
+      await page.reload();
+      assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("voltdown_status_v1"))),
+        { "1:0": "done", "2:0": "blocked" }, mode + ": old persisted progress must survive reload");
+    } finally { await page.close(); }
+  }
+});
