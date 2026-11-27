@@ -359,7 +359,7 @@
     <button class="reset" id="exportJson">Export JSON</button>
     <button class="reset" id="exportCsv">Export CSV</button>
     <button class="reset" id="reset">Reset progress</button>
-    <span class="storage-warning" id="storageWarning" role="alert" hidden>Unable to save progress to this browser. Your previous saved progress was kept. Check browser storage permissions and retry.</span>
+    <span class="storage-warning" id="storageWarning" role="alert" hidden>Unable to save progress to this browser. Your previous saved progress was kept. Reload to review any changes from another tab, or check browser storage permissions. If saved data is unreadable, use Reset progress only if you intend to clear it.</span>
     <button class="reset" id="themeToggle" aria-pressed="false" title="Toggle light / dark theme">☀︎ Light</button>
     <span class="count" id="count"></span>
   </div>
@@ -861,20 +861,30 @@ const SOLUTIONS = generate();
 
 /* ---------- Persistence ---------- */
 const STORE_KEY = "voltdown_status_v1";
+let storageSnapshot;
+let storageReadable = false;
+let storageValid = false;
 function loadOverrides() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
-    // Ignore invalid storage shapes without erasing the saved original.
-    return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    storageSnapshot = localStorage.getItem(STORE_KEY);
+    storageReadable = true;
+    const saved = JSON.parse(storageSnapshot === null ? "{}" : storageSnapshot);
+    storageValid = !!saved && typeof saved === "object" && !Array.isArray(saved);
+    return storageValid ? saved : {};
   } catch { return {}; }
 }
-function saveOverrides(o) {
-  // Storage may throw (private mode/quota) or silently ignore writes.
-  // Confirm persistence before changing in-memory progress.
+function saveOverrides(o, explicitReset = false) {
+  // Reject unreadable data and stale snapshots instead of overwriting them.
+  // Explicit reset may clear malformed data only if the snapshot is unchanged.
   const serialized = JSON.stringify(o);
   try {
+    if (!storageReadable || (!storageValid && !explicitReset) ||
+        localStorage.getItem(STORE_KEY) !== storageSnapshot) return false;
     localStorage.setItem(STORE_KEY, serialized);
-    return localStorage.getItem(STORE_KEY) === serialized;
+    if (localStorage.getItem(STORE_KEY) !== serialized) return false;
+    storageSnapshot = serialized;
+    storageValid = true;
+    return true;
   } catch { return false; }
 }
 function storageFeedback(failed) {
@@ -1200,7 +1210,7 @@ document.getElementById("exportCsv").addEventListener("click", () => {
 });
 document.getElementById("reset").addEventListener("click", () => {
   if (confirm("Reset all status changes saved on this device?")) {
-    if (!saveOverrides({})) {
+    if (!saveOverrides({}, true)) {
       storageFeedback(true);
       return;
     }
