@@ -268,3 +268,36 @@ test("blocked or ignored browser storage writes do not erase progress or claim s
     } finally { await page.close(); }
   }
 });
+
+
+test("malformed storage and stale tab snapshots do not overwrite saved progress", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.addInitScript(() => localStorage.setItem("voltdown_status_v1", "{broken"));
+    await page.goto(base + "/?solution=1");
+    await page.locator('.status-btn[data-sub="0"]').click();
+    assert.equal(await page.locator("#storageWarning").isVisible(), true);
+    assert.equal(await page.evaluate(() => localStorage.getItem("voltdown_status_v1")), "{broken");
+  } finally { await page.close(); }
+  const context = await browser.newContext();
+  try {
+    const first = await context.newPage();
+    const second = await context.newPage();
+    await first.goto(base + "/?solution=1");
+    await second.goto(base + "/?solution=2");
+    await second.locator('.status-btn[data-sub="0"]').click();
+    const saved = await second.evaluate(() => localStorage.getItem("voltdown_status_v1"));
+    assert.ok(JSON.parse(saved)["2:0"]);
+    await first.locator('.status-btn[data-sub="0"]').click();
+    assert.equal(await first.locator("#storageWarning").isVisible(), true);
+    assert.equal(await first.evaluate(() => localStorage.getItem("voltdown_status_v1")), saved);
+    await first.locator("#detailClose").click();
+    first.once("dialog", dialog => dialog.accept());
+    await first.locator("#reset").click();
+    assert.equal(await first.evaluate(() => localStorage.getItem("voltdown_status_v1")), saved);
+    await first.reload();
+    first.once("dialog", dialog => dialog.accept());
+    await first.locator("#reset").click();
+    assert.equal(await first.evaluate(() => localStorage.getItem("voltdown_status_v1")), "{}");
+  } finally { await context.close(); }
+});
