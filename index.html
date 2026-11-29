@@ -1326,6 +1326,7 @@ function renderDetail() {
     </div>
     <div class="progress-mini detail-prog" role="progressbar" aria-valuenow="${p.pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${p.pct}% complete, ${p.done} of ${p.total} subtasks done"><span style="width:${p.pct}%"></span></div>
     <div class="detail-sec">Subtasks &amp; cost per task</div>
+    <p id="detailStorageWarning" role="alert"${document.getElementById("storageWarning").hidden ? " hidden" : ""}>${escapeHTML(document.getElementById("storageWarning").textContent)}</p>
     <div class="dsubs">${rows}</div>
     <div class="detail-sec">Who's working on this</div>
     <div class="orgs">${(COMPANIES[sol.catKey] || []).map(name =>
