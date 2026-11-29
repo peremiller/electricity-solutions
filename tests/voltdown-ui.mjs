@@ -255,6 +255,11 @@ test("blocked or ignored browser storage writes do not erase progress or claim s
         mode + ": status must stay unchanged after storage failure");
       assert.equal(await page.locator("#storageWarning").isVisible(), true);
       assert.match(await page.locator("#storageWarning").textContent(), /previous saved progress was kept/i);
+      assert.equal(await page.locator("#detailStorageWarning").isVisible(), true,
+        mode + ": storage failure must be visible inside the active dialog");
+      assert.equal(await page.locator("#detailStorageWarning").getAttribute("role"), "alert");
+      assert.match(await page.locator("#detailStorageWarning").textContent(), /previous saved progress was kept/i);
+      assert.equal(await page.locator("#detailStorageWarning").evaluate(el => el.closest('[inert], [aria-hidden="true"]') === null), true);
       assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("voltdown_status_v1"))),
         { "1:0": "done", "2:0": "blocked" });
       page.once("dialog", dialog => dialog.accept());
@@ -275,8 +280,10 @@ test("malformed storage and stale tab snapshots do not overwrite saved progress"
   try {
     await page.addInitScript(() => localStorage.setItem("voltdown_status_v1", "{broken"));
     await page.goto(base + "/?solution=1");
+    assert.equal(await page.locator("#detailStorageWarning").isVisible(), false);
     await page.locator('.status-btn[data-sub="0"]').click();
     assert.equal(await page.locator("#storageWarning").isVisible(), true);
+    assert.equal(await page.locator("#detailStorageWarning").isVisible(), true);
     assert.equal(await page.evaluate(() => localStorage.getItem("voltdown_status_v1")), "{broken");
   } finally { await page.close(); }
   const context = await browser.newContext();
