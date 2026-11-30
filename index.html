@@ -889,6 +889,8 @@ function saveOverrides(o, explicitReset = false) {
 }
 function storageFeedback(failed) {
   document.getElementById("storageWarning").hidden = !failed;
+  const detailWarning = document.getElementById("detailStorageWarning");
+  if (detailWarning) detailWarning.hidden = !failed;
 }
 let OVERRIDES = loadOverrides();
 
