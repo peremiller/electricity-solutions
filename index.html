@@ -19,7 +19,7 @@
     --green: #3ddc97;
     --amber: #ffb020;
     --red: #ff5c7a;
-    --grey: #76819e;
+    --grey: #acb6d0;
     --shadow: 0 10px 30px rgba(0,0,0,.35);
     --surface-2: #0e1530;   /* inset surfaces (subs, bars, table head) */
   }
@@ -32,8 +32,8 @@
     --txt: #16203a;
     --muted: #54607a;
     --accent: #8a6b00;
-    --accent-2: #0e7fb8;
-    --grey: #7a849c;
+    --accent-2: #0a6793;
+    --grey: #58647f;
     --shadow: 0 10px 30px rgba(20,30,60,.10);
     --surface-2: #eef2fa;
   }
@@ -57,6 +57,7 @@
   [data-theme="light"] table.vtable tbody tr.active { background: #e3ecfa; }
   [data-theme="light"] .tablewrap { background: #ffffff; }
   /* bright category colors are inline; darken them so they read on light bg */
+  [data-theme="light"] .chip.active { color: #ffffff; }
   [data-theme="light"] .cat,
   [data-theme="light"] .vt-cat { filter: brightness(.62) saturate(1.5); }
   .skip-link { position: absolute; left: 16px; top: -90px; z-index: 100; background: var(--bg-soft); color: var(--txt); border: 2px solid var(--accent-2); padding: 10px 14px; border-radius: 8px; }
@@ -198,7 +199,8 @@
   .card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow); }
   .card:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
   .chip:focus-visible, .status-btn:focus-visible, .detail-close:focus-visible,
-  .reset:focus-visible, input:focus-visible, select:focus-visible {
+  .reset:focus-visible, input:focus-visible, select:focus-visible,
+  button:focus-visible, a:focus-visible {
     outline: 2px solid var(--accent-2); outline-offset: 2px;
   }
   .cardhint { color: var(--grey); font-size: 12px; margin-top: 2px; }
@@ -357,6 +359,7 @@
     <button class="reset" id="exportJson">Export JSON</button>
     <button class="reset" id="exportCsv">Export CSV</button>
     <button class="reset" id="reset">Reset progress</button>
+    <span class="storage-warning" id="storageWarning" role="alert" hidden>Unable to save progress to this browser. Your previous saved progress was kept. Reload to review any changes from another tab, or check browser storage permissions. If saved data is unreadable, use Reset progress only if you intend to clear it.</span>
     <button class="reset" id="themeToggle" aria-pressed="false" title="Toggle light / dark theme">☀︎ Light</button>
     <span class="count" id="count"></span>
   </div>
@@ -858,15 +861,36 @@ const SOLUTIONS = generate();
 
 /* ---------- Persistence ---------- */
 const STORE_KEY = "voltdown_status_v1";
+let storageSnapshot;
+let storageReadable = false;
+let storageValid = false;
 function loadOverrides() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
-    // Ignore invalid storage shapes without erasing the saved original.
-    return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    storageSnapshot = localStorage.getItem(STORE_KEY);
+    storageReadable = true;
+    const saved = JSON.parse(storageSnapshot === null ? "{}" : storageSnapshot);
+    storageValid = !!saved && typeof saved === "object" && !Array.isArray(saved);
+    return storageValid ? saved : {};
   } catch { return {}; }
 }
-function saveOverrides(o) {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(o)); } catch {}
+function saveOverrides(o, explicitReset = false) {
+  // Reject unreadable data and stale snapshots instead of overwriting them.
+  // Explicit reset may clear malformed data only if the snapshot is unchanged.
+  const serialized = JSON.stringify(o);
+  try {
+    if (!storageReadable || (!storageValid && !explicitReset) ||
+        localStorage.getItem(STORE_KEY) !== storageSnapshot) return false;
+    localStorage.setItem(STORE_KEY, serialized);
+    if (localStorage.getItem(STORE_KEY) !== serialized) return false;
+    storageSnapshot = serialized;
+    storageValid = true;
+    return true;
+  } catch { return false; }
+}
+function storageFeedback(failed) {
+  document.getElementById("storageWarning").hidden = !failed;
+  const detailWarning = document.getElementById("detailStorageWarning");
+  if (detailWarning) detailWarning.hidden = !failed;
 }
 let OVERRIDES = loadOverrides();
 
@@ -876,8 +900,14 @@ function subStatus(solId, subIdx, baseStatus) {
   return typeof saved === "string" && Object.prototype.hasOwnProperty.call(STATUS_NEXT, saved) ? saved : baseStatus;
 }
 function setSubStatus(solId, subIdx, status) {
-  OVERRIDES[solId + ":" + subIdx] = status;
-  saveOverrides(OVERRIDES);
+  const proposed = { ...OVERRIDES, [solId + ":" + subIdx]: status };
+  if (!saveOverrides(proposed)) {
+    storageFeedback(true);
+    return false;
+  }
+  OVERRIDES = proposed;
+  storageFeedback(false);
+  return true;
 }
 
 /* ---------- Derived helpers ---------- */
@@ -1064,21 +1094,39 @@ function renderChips() {
 }
 
 /* ---------- Events ---------- */
+// Category chips are recreated on selection/expansion. Restore focus to the
+// replacement control instead of unexpectedly dropping keyboard users to body.
+function restoreChipFocus(selector) {
+  const replacement = document.querySelector(selector);
+  if (replacement) replacement.focus({ preventScroll: true });
+}
+function announceFilterCount() {
+  document.getElementById("srAnnounce").textContent =
+    `${window._fullCount.toLocaleString()} solutions match your filters.`;
+}
 document.getElementById("cats").addEventListener("click", e => {
   const toggle = e.target.closest(".chip-toggle");
-  if (toggle) { chipsExpanded = !chipsExpanded; renderChips(); return; }
+  if (toggle) {
+    chipsExpanded = !chipsExpanded;
+    renderChips();
+    restoreChipFocus("#cats .chip-toggle");
+    return;
+  }
   const chip = e.target.closest(".chip"); if (!chip) return;
   activeCat = chip.dataset.cat; renderLimit = 60;
   renderChips(); render();
+  restoreChipFocus(Array.from(document.querySelectorAll("#cats .chip[data-cat]"))
+    .find(item => item.dataset.cat === activeCat) ? "#cats .chip.active" : "#cats .chip");
+  announceFilterCount();
 });
 document.getElementById("search").addEventListener("input", e => {
-  searchQ = e.target.value.trim().toLowerCase(); renderLimit = 60; render();
+  searchQ = e.target.value.trim().toLowerCase(); renderLimit = 60; render(); announceFilterCount();
 });
 document.getElementById("statusFilter").addEventListener("change", e => {
-  statusFilter = e.target.value; renderLimit = 60; render();
+  statusFilter = e.target.value; renderLimit = 60; render(); announceFilterCount();
 });
 document.getElementById("sort").addEventListener("change", e => {
-  sortMode = e.target.value; renderLimit = 60; render();
+  sortMode = e.target.value; renderLimit = 60; render(); announceFilterCount();
 });
 function setView(mode) {
   viewMode = mode; renderLimit = 60;
@@ -1164,7 +1212,13 @@ document.getElementById("exportCsv").addEventListener("click", () => {
 });
 document.getElementById("reset").addEventListener("click", () => {
   if (confirm("Reset all status changes saved on this device?")) {
-    OVERRIDES = {}; saveOverrides(OVERRIDES); render(); renderStats();
+    if (!saveOverrides({}, true)) {
+      storageFeedback(true);
+      return;
+    }
+    OVERRIDES = {};
+    storageFeedback(false);
+    render(); renderStats();
   }
 });
 
@@ -1274,6 +1328,7 @@ function renderDetail() {
     </div>
     <div class="progress-mini detail-prog" role="progressbar" aria-valuenow="${p.pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${p.pct}% complete, ${p.done} of ${p.total} subtasks done"><span style="width:${p.pct}%"></span></div>
     <div class="detail-sec">Subtasks &amp; cost per task</div>
+    <p id="detailStorageWarning" role="alert"${document.getElementById("storageWarning").hidden ? " hidden" : ""}>${escapeHTML(document.getElementById("storageWarning").textContent)}</p>
     <div class="dsubs">${rows}</div>
     <div class="detail-sec">Who's working on this</div>
     <div class="orgs">${(COMPANIES[sol.catKey] || []).map(name =>
@@ -1286,7 +1341,7 @@ function cycleSub(solId, subIdx) {
   const sol = SOLUTIONS[solId - 1];
   const cur = subStatus(solId, subIdx, sol.subs[subIdx].status);
   const next = STATUS_NEXT[cur];
-  setSubStatus(solId, subIdx, next);
+  if (!setSubStatus(solId, subIdx, next)) return;
   // announce the change for screen readers
   const ann = document.getElementById("srAnnounce");
   if (ann) ann.textContent = `${sol.subs[subIdx].text} set to ${STATUS_LABEL[next]}`;
