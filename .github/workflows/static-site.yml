@@ -1,0 +1,51 @@
+name: Static site checks
+on:
+  pull_request:
+  push:
+    branches: [master]
+permissions:
+  contents: read
+jobs:
+  check-site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Validate Vercel headers and parse site scripts
+        run: |
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+          const { Script } = require("node:vm");
+          const config = JSON.parse(fs.readFileSync("vercel.json", "utf8"));
+          const rules = config.headers.filter(rule => rule.source === "/(.*)");
+          const fields = new Map(rules.flatMap(rule =>
+            rule.headers.map(({key, value}) => [key.toLowerCase(), value])
+          ));
+          assert.equal(fields.get("x-content-type-options"), "nosniff");
+          assert.equal(fields.get("referrer-policy"), "strict-origin-when-cross-origin");
+          const directives = fields.get("content-security-policy").split(";").map(s => s.trim());
+          assert.ok(directives.includes("base-uri 'self'"));
+          assert.ok(directives.includes("object-src 'none'"));
+          const html = fs.readFileSync("index.html", "utf8");
+          assert.match(html, /<!doctype html>/i);
+          assert.doesNotMatch(html, /<(object|embed)\b/i);
+          const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+          assert.ok(scripts.length > 0);
+          for (const [, attrs, body] of scripts) {
+            const src = attrs.match(/\bsrc=["']([^"']+)["']/i)?.[1];
+            if (src) {
+              assert.match(src, /^\/[a-zA-Z0-9_./-]+$/);
+              assert.ok(!src.includes(".."));
+              new Script(fs.readFileSync("." + src, "utf8"), {filename: src});
+            } else if (!/\btype=/.test(attrs)) {
+              new Script(body, {filename: "index.html"});
+            }
+          }
+          console.log("Validated security headers and", scripts.length, "scripts");
+          NODE
